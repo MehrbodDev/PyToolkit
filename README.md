@@ -128,7 +128,8 @@ For bugs or feature requests, use the repository's GitHub Issues section.
 
 ## License
 
-No license has been specified for this repository yet.
+This project is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
 
 ---
 
