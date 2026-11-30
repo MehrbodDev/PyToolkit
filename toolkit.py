@@ -4,37 +4,35 @@ import os
 import sys
 import json
 import csv
-import time
 import math
 import hashlib
 import platform
 import statistics
-import textwrap
+import random
+import logging
 from pathlib import Path
 from datetime import datetime
 from collections import Counter
 
-
 # ============================================================
 # TERMINAL UTILITY SUITE
-# Version: 1.0.0
-# Python: 3.10+
+# Version: 1.1.0 | Python: 3.10+
+# Standard-library only
 # ============================================================
 
 APP_NAME = "Terminal Utility Suite"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 BASE_DIR = Path.cwd()
 LOG_DIR = BASE_DIR / "logs"
 DATA_DIR = BASE_DIR / "data"
 LOG_FILE = LOG_DIR / "application.log"
 
-LOG_DIR.mkdir(exist_ok=True)
-DATA_DIR.mkdir(exist_ok=True)
+for directory in (LOG_DIR, DATA_DIR):
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
 
-
-# ============================================================
-# COLOR SYSTEM
-# ============================================================
 
 class Colors:
     RESET = "\033[0m"
@@ -50,54 +48,40 @@ class Colors:
 
 
 def color(text, code):
+    if not sys.stdout.isatty():
+        return str(text)
     return f"{code}{text}{Colors.RESET}"
 
 
-# ============================================================
-# LOGGING
-# ============================================================
-
 class Logger:
-
     @staticmethod
     def write(message, level="INFO"):
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        entry = f"[{timestamp}] [{level}] {message}"
-
         try:
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
             with LOG_FILE.open("a", encoding="utf-8") as file:
-                file.write(entry + "\n")
+                file.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] [{level}] {message}\n")
         except OSError:
             pass
 
     @staticmethod
-    def info(message):
-        Logger.write(message, "INFO")
-
+    def info(message): Logger.write(message, "INFO")
     @staticmethod
-    def warning(message):
-        Logger.write(message, "WARNING")
-
+    def warning(message): Logger.write(message, "WARNING")
     @staticmethod
-    def error(message):
-        Logger.write(message, "ERROR")
-
+    def error(message): Logger.write(message, "ERROR")
     @staticmethod
-    def debug(message):
-        Logger.write(message, "DEBUG")
+    def debug(message): Logger.write(message, "DEBUG")
 
-
-# ============================================================
-# TERMINAL HELPERS
-# ============================================================
 
 def clear_screen():
-    os.system("cls" if os.name == "nt" else "clear")
+    if os.name == "nt":
+        os.system("cls")
+    else:
+        os.system("clear")
 
 
 def pause():
-    input("\nPress Enter to continue...")
+    safe_input("\nPress Enter to continue...")
 
 
 def print_line(char="-", length=65):
@@ -106,24 +90,14 @@ def print_line(char="-", length=65):
 
 def print_header(title):
     print_line("=")
-    print(color(title.center(65), Colors.CYAN + Colors.BOLD))
+    print(color(str(title).center(65), Colors.CYAN + Colors.BOLD))
     print_line("=")
 
 
-def print_success(message):
-    print(color("[+] " + message, Colors.GREEN))
-
-
-def print_error(message):
-    print(color("[-] " + message, Colors.RED))
-
-
-def print_warning(message):
-    print(color("[!] " + message, Colors.YELLOW))
-
-
-def print_info(message):
-    print(color("[i] " + message, Colors.BLUE))
+def print_success(message): print(color("[+] " + str(message), Colors.GREEN))
+def print_error(message): print(color("[-] " + str(message), Colors.RED))
+def print_warning(message): print(color("[!] " + str(message), Colors.YELLOW))
+def print_info(message): print(color("[i] " + str(message), Colors.BLUE))
 
 
 def safe_input(prompt):
@@ -137,20 +111,18 @@ def safe_input(prompt):
 def get_integer(prompt, minimum=None, maximum=None):
     while True:
         value = safe_input(prompt)
-
+        if value == "":
+            print_error("A value is required.")
+            continue
         try:
             number = int(value)
-
             if minimum is not None and number < minimum:
-                print_error(f"Minimum value is {minimum}")
+                print_error(f"Minimum value is {minimum}.")
                 continue
-
             if maximum is not None and number > maximum:
-                print_error(f"Maximum value is {maximum}")
+                print_error(f"Maximum value is {maximum}.")
                 continue
-
             return number
-
         except ValueError:
             print_error("Please enter a valid integer.")
 
@@ -158,11 +130,36 @@ def get_integer(prompt, minimum=None, maximum=None):
 def get_float(prompt):
     while True:
         value = safe_input(prompt)
-
         try:
-            return float(value)
+            number = float(value)
+            if not math.isfinite(number):
+                print_error("Please enter a finite number.")
+                continue
+            return number
         except ValueError:
             print_error("Please enter a valid number.")
+
+
+def safe_path(prompt):
+    value = safe_input(prompt)
+    return Path(value).expanduser() if value else Path(".")
+
+
+def atomic_json_save(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    try:
+        with temp.open("w", encoding="utf-8") as file:
+            json.dump(data, file, indent=4, ensure_ascii=False)
+            file.write("\n")
+        temp.replace(path)
+    except Exception:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 # ============================================================
@@ -170,16 +167,14 @@ def get_float(prompt):
 # ============================================================
 
 class SystemInfo:
-
     @staticmethod
     def get_information():
-
         return {
             "operating_system": platform.system(),
             "release": platform.release(),
             "version": platform.version(),
             "architecture": platform.machine(),
-            "processor": platform.processor(),
+            "processor": platform.processor() or "Not reported",
             "python_version": platform.python_version(),
             "hostname": platform.node(),
             "current_directory": str(Path.cwd()),
@@ -188,235 +183,150 @@ class SystemInfo:
 
     @staticmethod
     def display():
-
         print_header("SYSTEM INFORMATION")
-
-        info = SystemInfo.get_information()
-
-        for key, value in info.items():
+        for key, value in SystemInfo.get_information().items():
             print(f"{key.replace('_', ' ').title():25}: {value}")
 
     @staticmethod
     def export():
-
-        info = SystemInfo.get_information()
-
-        filename = DATA_DIR / "system_information.json"
-
-        with filename.open("w", encoding="utf-8") as file:
-            json.dump(info, file, indent=4, ensure_ascii=False)
-
-        print_success(f"Saved to {filename}")
+        output = DATA_DIR / "system_information.json"
+        try:
+            atomic_json_save(output, SystemInfo.get_information())
+            print_success(f"Saved to {output}")
+            print_warning("Review this file before sharing; it may contain identifying system details.")
+        except OSError as error:
+            print_error(f"Could not export information: {error}")
 
 
 # ============================================================
-# FILE SIZE UTILITIES
+# FILE SIZE AND FILE ANALYSIS
 # ============================================================
 
 class FileSize:
-
     @staticmethod
     def format_size(size):
-
-        units = ["B", "KB", "MB", "GB", "TB", "PB"]
-
+        if size < 0:
+            return "Unknown"
+        units = ("B", "KB", "MB", "GB", "TB", "PB")
         value = float(size)
-
         for unit in units:
-
             if value < 1024 or unit == units[-1]:
                 return f"{value:.2f} {unit}"
-
             value /= 1024
+        return f"{value:.2f} PB"
 
     @staticmethod
     def get_size(path):
-
         try:
             return Path(path).stat().st_size
         except OSError:
-            return 0
+            return None
 
     @staticmethod
     def directory_size(path):
-
         total = 0
-
         try:
             for item in Path(path).rglob("*"):
-
-                if item.is_file():
-
-                    try:
+                try:
+                    if item.is_file() and not item.is_symlink():
                         total += item.stat().st_size
-                    except OSError:
-                        pass
-
+                except OSError:
+                    continue
         except OSError:
             pass
-
         return total
 
 
-# ============================================================
-# FILE ANALYZER
-# ============================================================
-
 class FileAnalyzer:
-
     @staticmethod
     def analyze_file(path):
-
-        path = Path(path)
-
+        path = Path(path).expanduser()
         if not path.exists():
             print_error("File does not exist.")
             return
-
         if not path.is_file():
             print_error("Selected path is not a file.")
             return
-
         try:
-
-            size = path.stat().st_size
-            modified = datetime.fromtimestamp(
-                path.stat().st_mtime
-            )
-
-            extension = path.suffix or "No extension"
-
+            stat = path.stat()
             print_header("FILE ANALYSIS")
-
             print(f"Name       : {path.name}")
             print(f"Path       : {path.resolve()}")
-            print(f"Extension  : {extension}")
-            print(f"Size       : {FileSize.format_size(size)}")
-            print(f"Modified   : {modified}")
+            print(f"Extension  : {path.suffix or 'No extension'}")
+            print(f"Size       : {FileSize.format_size(stat.st_size)}")
+            print(f"Modified   : {datetime.fromtimestamp(stat.st_mtime)}")
             print(f"Readable    : {os.access(path, os.R_OK)}")
             print(f"Writable    : {os.access(path, os.W_OK)}")
-
-            if extension.lower() in (
-                ".txt", ".py", ".md", ".json", ".csv"
-            ):
-
+            if path.suffix.lower() in {".txt", ".py", ".md", ".json", ".csv"}:
                 try:
-
-                    with path.open(
-                        "r",
-                        encoding="utf-8",
-                        errors="replace"
-                    ) as file:
-
+                    with path.open("r", encoding="utf-8-sig", errors="replace") as file:
                         content = file.read()
-
                     print(f"Characters : {len(content)}")
                     print(f"Lines      : {len(content.splitlines())}")
                     print(f"Words      : {len(content.split())}")
-
                 except OSError as error:
-                    print_warning(str(error))
-
+                    print_warning(f"Text preview unavailable: {error}")
         except OSError as error:
-            print_error(str(error))
+            print_error(f"Could not analyze file: {error}")
 
     @staticmethod
     def analyze_directory(path):
-
-        path = Path(path)
-
-        if not path.exists() or not path.is_dir():
+        path = Path(path).expanduser()
+        if not path.is_dir():
             print_error("Invalid directory.")
             return
-
-        extensions = Counter()
-        file_sizes = []
-        total_files = 0
-        total_dirs = 0
-        errors = 0
-
+        extensions, file_sizes = Counter(), []
+        total_files = total_dirs = errors = 0
         print_info("Scanning directory...")
-
-        for item in path.rglob("*"):
-
-            try:
-
-                if item.is_dir():
-                    total_dirs += 1
-
-                elif item.is_file():
-
-                    total_files += 1
-
-                    size = item.stat().st_size
-
-                    file_sizes.append(size)
-
-                    extensions[item.suffix.lower() or "<no extension>"] += 1
-
-            except OSError:
-                errors += 1
-
-        total_size = sum(file_sizes)
-
+        try:
+            for item in path.rglob("*"):
+                try:
+                    if item.is_symlink():
+                        continue
+                    if item.is_dir():
+                        total_dirs += 1
+                    elif item.is_file():
+                        size = item.stat().st_size
+                        total_files += 1
+                        file_sizes.append(size)
+                        extensions[item.suffix.lower() or "<no extension>"] += 1
+                except OSError:
+                    errors += 1
+        except OSError:
+            errors += 1
         print_header("DIRECTORY ANALYSIS")
-
         print(f"Directory      : {path.resolve()}")
         print(f"Files          : {total_files}")
         print(f"Directories     : {total_dirs}")
-        print(f"Total size     : {FileSize.format_size(total_size)}")
+        print(f"Total size     : {FileSize.format_size(sum(file_sizes))}")
         print(f"Scan errors    : {errors}")
-
         if file_sizes:
-
-            print(
-                f"Average size   : "
-                f"{FileSize.format_size(statistics.mean(file_sizes))}"
-            )
-
-            print(
-                f"Largest file   : "
-                f"{FileSize.format_size(max(file_sizes))}"
-            )
-
-            print(
-                f"Smallest file  : "
-                f"{FileSize.format_size(min(file_sizes))}"
-            )
-
+            print(f"Average size   : {FileSize.format_size(statistics.mean(file_sizes))}")
+            print(f"Largest file   : {FileSize.format_size(max(file_sizes))}")
+            print(f"Smallest file  : {FileSize.format_size(min(file_sizes))}")
         print("\nFile extensions:")
-
         for extension, count in extensions.most_common():
-
             print(f"{extension:20} {count:8}")
 
     @staticmethod
     def list_files(path):
-
-        path = Path(path)
-
-        if not path.exists() or not path.is_dir():
+        path = Path(path).expanduser()
+        if not path.is_dir():
             print_error("Invalid directory.")
             return
-
         print_header("FILE LIST")
-
-        for item in sorted(path.iterdir()):
-
-            if item.is_file():
-
-                size = FileSize.format_size(
-                    FileSize.get_size(item)
-                )
-
-                print(f"[FILE] {item.name:40} {size}")
-
-            elif item.is_dir():
-
-                print(color(
-                    f"[DIR]  {item.name}",
-                    Colors.CYAN
-                ))
+        try:
+            for item in sorted(path.iterdir(), key=lambda p: p.name.casefold()):
+                try:
+                    if item.is_file():
+                        size = FileSize.get_size(item)
+                        print(f"[FILE] {item.name:40} {FileSize.format_size(size) if size is not None else 'Unknown'}")
+                    elif item.is_dir():
+                        print(color(f"[DIR]  {item.name}", Colors.CYAN))
+                except OSError:
+                    print_warning(f"Could not inspect: {item.name}")
+        except OSError as error:
+            print_error(f"Could not list directory: {error}")
 
 
 # ============================================================
@@ -424,405 +334,238 @@ class FileAnalyzer:
 # ============================================================
 
 class FileSearch:
-
     @staticmethod
     def search(directory, query):
-
-        directory = Path(directory)
-
-        if not directory.exists():
-            print_error("Directory not found.")
+        directory = Path(directory).expanduser()
+        if not directory.is_dir():
+            print_error("Directory not found or is not a directory.")
             return
-
-        results = []
-
+        if not query:
+            print_error("Search text cannot be empty.")
+            return
+        results, errors = [], 0
         print_info("Searching...")
-
-        for item in directory.rglob("*"):
-
-            try:
-
-                if query.lower() in item.name.lower():
-
-                    results.append(item)
-
-            except OSError:
-                pass
-
+        try:
+            for item in directory.rglob("*"):
+                try:
+                    if query.casefold() in item.name.casefold():
+                        results.append(item)
+                except OSError:
+                    errors += 1
+        except OSError:
+            errors += 1
         print_header("SEARCH RESULTS")
-
         if not results:
-
-            print_warning("No matching files found.")
-            return
-
-        for item in results:
-
-            print(
-                f"{'[DIR]' if item.is_dir() else '[FILE]'} "
-                f"{item}"
-            )
-
-        print(f"\nTotal results: {len(results)}")
+            print_warning("No matching entries found.")
+        else:
+            for item in results:
+                print(f"{'[DIR]' if item.is_dir() else '[FILE]'} {item}")
+            print(f"\nTotal results: {len(results)}")
+        if errors:
+            print_warning(f"Some entries could not be inspected ({errors}).")
 
 
 # ============================================================
-# HASH UTILITIES
+# HASH TOOLS / DUPLICATES
 # ============================================================
 
 class HashTools:
+    ALGORITHMS = ("md5", "sha1", "sha256", "sha512")
 
     @staticmethod
     def calculate_hash(path, algorithm="sha256"):
-
-        path = Path(path)
-
+        path = Path(path).expanduser()
         if not path.is_file():
-            raise ValueError("Not a file.")
-
+            raise ValueError("Selected path is not a file.")
+        if algorithm not in HashTools.ALGORITHMS:
+            raise ValueError("Unsupported hash algorithm.")
         hasher = hashlib.new(algorithm)
-
         with path.open("rb") as file:
-
-            while True:
-
-                chunk = file.read(1024 * 1024)
-
-                if not chunk:
-                    break
-
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
                 hasher.update(chunk)
-
         return hasher.hexdigest()
 
     @staticmethod
     def display_hash(path):
-
-        path = Path(path)
-
         print_header("FILE HASH")
-
-        for algorithm in ("md5", "sha1", "sha256", "sha512"):
-
+        for algorithm in HashTools.ALGORITHMS:
             try:
-
-                result = HashTools.calculate_hash(
-                    path,
-                    algorithm
-                )
-
-                print(f"{algorithm.upper():10}: {result}")
-
-            except Exception as error:
-
+                print(f"{algorithm.upper():10}: {HashTools.calculate_hash(path, algorithm)}")
+            except (OSError, ValueError) as error:
                 print_error(str(error))
+                return
 
-
-# ============================================================
-# DUPLICATE FILE DETECTOR
-# ============================================================
 
 class DuplicateDetector:
-
     @staticmethod
     def scan(directory):
-
-        directory = Path(directory)
-
+        directory = Path(directory).expanduser()
         if not directory.is_dir():
             print_error("Invalid directory.")
             return
-
-        size_map = {}
-
+        size_map, errors = {}, 0
         print_info("Collecting files...")
-
-        for item in directory.rglob("*"):
-
-            try:
-
-                if item.is_file():
-
-                    size = item.stat().st_size
-
-                    size_map.setdefault(size, []).append(item)
-
-            except OSError:
-                pass
-
-        potential_groups = [
-            files
-            for files in size_map.values()
-            if len(files) > 1
-        ]
-
-        duplicates = []
-
-        print_info("Comparing hashes...")
-
-        for group in potential_groups:
-
-            hashes = {}
-
-            for item in group:
-
+        try:
+            for item in directory.rglob("*"):
                 try:
-
-                    digest = HashTools.calculate_hash(item)
-
-                    hashes.setdefault(digest, []).append(item)
-
+                    if item.is_file() and not item.is_symlink():
+                        size_map.setdefault(item.stat().st_size, []).append(item)
                 except OSError:
-                    pass
-
-            for files in hashes.values():
-
-                if len(files) > 1:
-
-                    duplicates.append(files)
-
-        print_header("DUPLICATE FILES")
-
-        if not duplicates:
-
-            print_success("No duplicates found.")
-            return
-
-        for index, group in enumerate(duplicates, 1):
-
-            print(f"\nGroup {index}:")
-
+                    errors += 1
+        except OSError:
+            errors += 1
+        potential = [group for group in size_map.values() if len(group) > 1]
+        duplicates = []
+        print_info("Comparing hashes...")
+        for group in potential:
+            hashes = {}
             for item in group:
-
-                print(f"  {item}")
-
-        print(
-            f"\nDuplicate groups: {len(duplicates)}"
-        )
-
-        print_warning(
-            "This tool only reports duplicates; "
-            "it does not delete files."
-        )
+                try:
+                    hashes.setdefault(HashTools.calculate_hash(item), []).append(item)
+                except (OSError, ValueError):
+                    errors += 1
+            duplicates.extend(files for files in hashes.values() if len(files) > 1)
+        print_header("DUPLICATE FILES")
+        if not duplicates:
+            print_success("No duplicates found.")
+        else:
+            for index, group in enumerate(duplicates, 1):
+                print(f"\nGroup {index}:")
+                for item in group:
+                    print(f"  {item}")
+            print(f"\nDuplicate groups: {len(duplicates)}")
+            print_warning("This tool reports duplicates only; it does not delete files.")
+        if errors:
+            print_warning(f"Some files could not be inspected ({errors}).")
 
 
 # ============================================================
-# TEXT FILE TOOLS
+# TEXT TOOLS
 # ============================================================
 
 class TextTools:
-
     @staticmethod
     def count_text(text):
-
         return {
             "characters": len(text),
-            "characters_without_spaces": len(
-                text.replace(" ", "").replace("\n", "")
-            ),
+            "characters_without_whitespace": len("".join(text.split())),
             "words": len(text.split()),
             "lines": len(text.splitlines()),
-            "sentences": text.count(".")
+            "sentences_estimated": sum(text.count(mark) for mark in (".", "!", "?"))
         }
 
     @staticmethod
     def analyze_text():
-
         print_header("TEXT ANALYZER")
-
         text = safe_input("Enter text: ")
-
-        results = TextTools.count_text(text)
-
-        for key, value in results.items():
-
+        for key, value in TextTools.count_text(text).items():
             print(f"{key.replace('_', ' ').title():30}: {value}")
 
     @staticmethod
     def read_text_file(path):
-
-        path = Path(path)
-
         try:
-
-            with path.open(
-                "r",
-                encoding="utf-8",
-                errors="replace"
-            ) as file:
-
+            with Path(path).expanduser().open("r", encoding="utf-8-sig", errors="replace") as file:
                 return file.read()
-
         except OSError as error:
-
-            print_error(str(error))
+            print_error(f"Could not read text file: {error}")
             return None
 
     @staticmethod
     def word_frequency(text):
-
-        words = text.lower().split()
-
-        cleaned = []
-
-        for word in words:
-
-            word = word.strip(
-                ".,!?;:\"'()[]{}<>"
-            )
-
-            if word:
-                cleaned.append(word)
-
-        return Counter(cleaned)
+        words = text.casefold().split()
+        cleaned = [word.strip(".,!?;:\"'()[]{}<>،؛") for word in words]
+        return Counter(word for word in cleaned if word)
 
     @staticmethod
     def display_frequency():
-
         text = safe_input("Enter text: ")
-
-        frequency = TextTools.word_frequency(text)
-
         print_header("WORD FREQUENCY")
-
+        frequency = TextTools.word_frequency(text)
+        if not frequency:
+            print_warning("No words to count.")
+            return
         for word, count in frequency.most_common(20):
-
             print(f"{word:25} {count}")
 
 
 # ============================================================
-# JSON UTILITIES
+# JSON TOOLS
 # ============================================================
 
 class JSONTools:
-
     @staticmethod
     def validate_file(path):
-
-        path = Path(path)
-
+        path = Path(path).expanduser()
         print_header("JSON VALIDATION")
-
         try:
-
-            with path.open(
-                "r",
-                encoding="utf-8"
-            ) as file:
-
+            with path.open("r", encoding="utf-8-sig") as file:
                 data = json.load(file)
-
             print_success("Valid JSON.")
-
-            print(
-                f"Root type: {type(data).__name__}"
-            )
-
+            print(f"Root type: {type(data).__name__}")
             if isinstance(data, dict):
-
-                print(
-                    f"Keys: {len(data)}"
-                )
-
-                for key in data:
-
-                    print(
-                        f"  {key}: "
-                        f"{type(data[key]).__name__}"
-                    )
-
+                print(f"Keys: {len(data)}")
+                for key, value in data.items():
+                    print(f"  {key}: {type(value).__name__}")
             elif isinstance(data, list):
-
-                print(
-                    f"Items: {len(data)}"
-                )
-
+                print(f"Items: {len(data)}")
         except json.JSONDecodeError as error:
-
-            print_error(
-                f"Invalid JSON at line "
-                f"{error.lineno}, column {error.colno}"
-            )
-
-            print(error.msg)
-
+            print_error(f"Invalid JSON at line {error.lineno}, column {error.colno}: {error.msg}")
         except OSError as error:
-
-            print_error(str(error))
+            print_error(f"Could not open JSON file: {error}")
+        except UnicodeError as error:
+            print_error(f"Encoding error: {error}")
 
     @staticmethod
     def pretty_print(path):
-
-        path = Path(path)
-
+        path = Path(path).expanduser()
         try:
-
-            with path.open(
-                "r",
-                encoding="utf-8"
-            ) as file:
-
+            with path.open("r", encoding="utf-8-sig") as file:
                 data = json.load(file)
-
-            print(
-                json.dumps(
-                    data,
-                    indent=4,
-                    ensure_ascii=False
-                )
-            )
-
-        except Exception as error:
-
-            print_error(str(error))
+            print(json.dumps(data, indent=4, ensure_ascii=False))
+        except json.JSONDecodeError as error:
+            print_error(f"Invalid JSON at line {error.lineno}, column {error.colno}: {error.msg}")
+        except OSError as error:
+            print_error(f"Could not open JSON file: {error}")
+        except UnicodeError as error:
+            print_error(f"Encoding error: {error}")
 
 
 # ============================================================
-# CSV UTILITIES
+# CSV ANALYSIS
 # ============================================================
 
 class CSVTools:
-
     @staticmethod
     def inspect(path):
-
-        path = Path(path)
-
+        path = Path(path).expanduser()
         try:
-
-            with path.open(
-                "r",
-                encoding="utf-8-sig",
-                newline=""
-            ) as file:
-
+            with path.open("r", encoding="utf-8-sig", newline="") as file:
                 reader = csv.reader(file)
-
                 rows = list(reader)
-
             print_header("CSV ANALYSIS")
-
-            print(f"Rows          : {len(rows)}")
-
-            if rows:
-
-                print(
-                    f"Columns       : {len(rows[0])}"
-                )
-
-                print("\nFirst rows:")
-
-                for row in rows[:10]:
-
-                    print(
-                        " | ".join(
-                            str(value) for value in row
-                        )
-                    )
-
-        except Exception as error:
-
-            print_error(str(error))
+            if not rows:
+                print_warning("CSV file is empty.")
+                return
+            widths = [len(row) for row in rows]
+            expected = widths[0]
+            print(f"Rows (including header if present): {len(rows)}")
+            print(f"Columns (first row): {expected}")
+            irregular = [(index + 1, width) for index, width in enumerate(widths) if width != expected]
+            if irregular:
+                print_warning(f"{len(irregular)} row(s) have a different column count.")
+                for row_num, width in irregular[:10]:
+                    print(f"  Row {row_num}: {width} columns (expected {expected})")
+            print("\nFirst rows:")
+            for row in rows[:10]:
+                print(" | ".join(str(value) for value in row))
+            if len(rows) == 1:
+                print_info("Only one row was found; it may be a header or a single record.")
+        except csv.Error as error:
+            print_error(f"CSV parsing error: {error}")
+        except OSError as error:
+            print_error(f"Could not read CSV file: {error}")
+        except UnicodeError as error:
+            print_error(f"Encoding error: {error}")
 
 
 # ============================================================
@@ -830,88 +573,43 @@ class CSVTools:
 # ============================================================
 
 class Calculator:
-
     @staticmethod
-    def add(a, b):
-        return a + b
-
+    def add(a, b): return a + b
     @staticmethod
-    def subtract(a, b):
-        return a - b
-
+    def subtract(a, b): return a - b
     @staticmethod
-    def multiply(a, b):
-        return a * b
-
+    def multiply(a, b): return a * b
     @staticmethod
     def divide(a, b):
-
-        if b == 0:
-            raise ZeroDivisionError(
-                "Cannot divide by zero."
-            )
-
+        if b == 0: raise ZeroDivisionError("Cannot divide by zero.")
         return a / b
-
     @staticmethod
     def power(a, b):
-        return a ** b
-
+        result = a ** b
+        if isinstance(result, complex) or not math.isfinite(float(result)):
+            raise ValueError("Result is outside the supported numeric range.")
+        return result
     @staticmethod
     def modulo(a, b):
-
-        if b == 0:
-            raise ZeroDivisionError(
-                "Modulo by zero."
-            )
-
+        if b == 0: raise ZeroDivisionError("Modulo by zero.")
         return a % b
 
     @staticmethod
     def calculate():
-
         print_header("CALCULATOR")
-
-        a = get_float("First number: ")
-        b = get_float("Second number: ")
-
-        print("\n1. Add")
-        print("2. Subtract")
-        print("3. Multiply")
-        print("4. Divide")
-        print("5. Power")
-        print("6. Modulo")
-
-        choice = get_integer(
-            "\nOperation: ",
-            1,
-            6
-        )
-
+        a, b = get_float("First number: "), get_float("Second number: ")
+        print("\n1. Add\n2. Subtract\n3. Multiply\n4. Divide\n5. Power\n6. Modulo")
+        choice = get_integer("\nOperation: ", 1, 6)
+        operations = {
+            1: Calculator.add, 2: Calculator.subtract, 3: Calculator.multiply,
+            4: Calculator.divide, 5: Calculator.power, 6: Calculator.modulo
+        }
         try:
-
-            if choice == 1:
-                result = Calculator.add(a, b)
-
-            elif choice == 2:
-                result = Calculator.subtract(a, b)
-
-            elif choice == 3:
-                result = Calculator.multiply(a, b)
-
-            elif choice == 4:
-                result = Calculator.divide(a, b)
-
-            elif choice == 5:
-                result = Calculator.power(a, b)
-
-            elif choice == 6:
-                result = Calculator.modulo(a, b)
-
+            result = operations[choice](a, b)
+            if isinstance(result, float) and not math.isfinite(result):
+                raise ValueError("Result is not finite.")
             print_success(f"Result: {result}")
-
-        except Exception as error:
-
+        except (ArithmeticError, ValueError, OverflowError) as error:
             print_error(str(error))
 
 
@@ -920,99 +618,37 @@ class Calculator:
 # ============================================================
 
 class UnitConverter:
+    LENGTH = {"mm": 0.001, "cm": 0.01, "m": 1, "km": 1000, "inch": 0.0254, "in": 0.0254, "ft": 0.3048, "mile": 1609.344}
+    WEIGHT = {"mg": 0.000001, "g": 0.001, "kg": 1, "ton": 1000, "lb": 0.45359237}
+
+    @staticmethod
+    def _convert(value, source, target, units):
+        source, target = source.casefold().strip(), target.casefold().strip()
+        if source not in units or target not in units:
+            raise ValueError(f"Unknown unit. Supported units: {', '.join(units)}")
+        result = value * units[source] / units[target]
+        if not math.isfinite(result):
+            raise ValueError("Conversion result is not finite.")
+        return result
 
     @staticmethod
     def convert_length(value, source, target):
-
-        units = {
-            "mm": 0.001,
-            "cm": 0.01,
-            "m": 1,
-            "km": 1000,
-            "inch": 0.0254,
-            "ft": 0.3048,
-            "mile": 1609.344
-        }
-
-        source = source.lower()
-        target = target.lower()
-
-        if source not in units or target not in units:
-            raise ValueError("Unknown unit.")
-
-        meters = value * units[source]
-
-        return meters / units[target]
+        return UnitConverter._convert(value, source, target, UnitConverter.LENGTH)
 
     @staticmethod
     def convert_weight(value, source, target):
-
-        units = {
-            "mg": 0.000001,
-            "g": 0.001,
-            "kg": 1,
-            "ton": 1000,
-            "lb": 0.45359237
-        }
-
-        source = source.lower()
-        target = target.lower()
-
-        if source not in units or target not in units:
-            raise ValueError("Unknown unit.")
-
-        kilograms = value * units[source]
-
-        return kilograms / units[target]
+        return UnitConverter._convert(value, source, target, UnitConverter.WEIGHT)
 
     @staticmethod
     def menu():
-
         print_header("UNIT CONVERTER")
-
-        print("1. Length")
-        print("2. Weight")
-
-        choice = get_integer(
-            "\nSelect: ",
-            1,
-            2
-        )
-
-        value = get_float("Value: ")
-
-        source = safe_input(
-            "Source unit: "
-        )
-
-        target = safe_input(
-            "Target unit: "
-        )
-
+        print("1. Length\n2. Weight")
+        choice = get_integer("\nSelect: ", 1, 2)
+        value, source, target = get_float("Value: "), safe_input("Source unit: "), safe_input("Target unit: ")
         try:
-
-            if choice == 1:
-
-                result = UnitConverter.convert_length(
-                    value,
-                    source,
-                    target
-                )
-
-            else:
-
-                result = UnitConverter.convert_weight(
-                    value,
-                    source,
-                    target
-                )
-
-            print_success(
-                f"Result: {result:.8g} {target}"
-            )
-
-        except Exception as error:
-
+            result = UnitConverter.convert_length(value, source, target) if choice == 1 else UnitConverter.convert_weight(value, source, target)
+            print_success(f"Result: {result:.8g} {target}")
+        except ValueError as error:
             print_error(str(error))
 
 
@@ -1021,14 +657,10 @@ class UnitConverter:
 # ============================================================
 
 class DateTools:
-
     @staticmethod
     def display():
-
         now = datetime.now()
-
         print_header("DATE AND TIME")
-
         print(f"Local time : {now}")
         print(f"Date       : {now.date()}")
         print(f"Time       : {now.time()}")
@@ -1038,42 +670,13 @@ class DateTools:
 
     @staticmethod
     def difference():
-
         print_header("DATE DIFFERENCE")
-
-        first = safe_input(
-            "First date (YYYY-MM-DD): "
-        )
-
-        second = safe_input(
-            "Second date (YYYY-MM-DD): "
-        )
-
+        first, second = safe_input("First date (YYYY-MM-DD): "), safe_input("Second date (YYYY-MM-DD): ")
         try:
-
-            a = datetime.strptime(
-                first,
-                "%Y-%m-%d"
-            )
-
-            b = datetime.strptime(
-                second,
-                "%Y-%m-%d"
-            )
-
-            difference = abs(
-                (b - a).days
-            )
-
-            print_success(
-                f"Difference: {difference} days"
-            )
-
+            a, b = datetime.strptime(first, "%Y-%m-%d"), datetime.strptime(second, "%Y-%m-%d")
+            print_success(f"Difference: {abs((b - a).days)} days")
         except ValueError:
-
-            print_error(
-                "Invalid date format."
-            )
+            print_error("Invalid date. Use YYYY-MM-DD and a real calendar date.")
 
 
 # ============================================================
@@ -1081,163 +684,97 @@ class DateTools:
 # ============================================================
 
 class DirectoryReport:
-
     @staticmethod
     def generate(directory):
-
-        directory = Path(directory)
-
+        directory = Path(directory).expanduser()
         if not directory.is_dir():
             print_error("Invalid directory.")
             return
-
-        report = {
-            "directory": str(directory.resolve()),
-            "generated_at": datetime.now().isoformat(),
-            "files": [],
-            "directories": [],
-            "errors": []
-        }
-
-        for item in directory.rglob("*"):
-
-            try:
-
-                if item.is_dir():
-
-                    report["directories"].append(
-                        str(item)
-                    )
-
-                elif item.is_file():
-
-                    report["files"].append({
-                        "name": item.name,
-                        "path": str(item),
-                        "size": item.stat().st_size,
-                        "extension": item.suffix
-                    })
-
-            except OSError as error:
-
-                report["errors"].append(
-                    str(error)
-                )
-
+        report = {"directory": str(directory.resolve()), "generated_at": datetime.now().isoformat(), "files": [], "directories": [], "errors": []}
+        try:
+            for item in directory.rglob("*"):
+                try:
+                    if item.is_symlink():
+                        continue
+                    if item.is_dir():
+                        report["directories"].append(str(item))
+                    elif item.is_file():
+                        report["files"].append({"name": item.name, "path": str(item), "size": item.stat().st_size, "extension": item.suffix})
+                except OSError as error:
+                    report["errors"].append(f"{item}: {error}")
+        except OSError as error:
+            report["errors"].append(str(error))
         output = DATA_DIR / "directory_report.json"
-
-        with output.open(
-            "w",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                report,
-                file,
-                indent=4,
-                ensure_ascii=False
-            )
-
-        print_success(
-            f"Report saved: {output}"
-        )
+        try:
+            atomic_json_save(output, report)
+            print_success(f"Report saved: {output}")
+            print_warning("The report contains local paths. Review it before sharing.")
+            if report["errors"]:
+                print_warning(f"Scan completed with {len(report['errors'])} error(s).")
+        except OSError as error:
+            print_error(f"Could not save report: {error}")
 
 
 # ============================================================
-# NOTES SYSTEM
+# NOTES
 # ============================================================
 
 class Notes:
-
     FILE = DATA_DIR / "notes.json"
 
     @staticmethod
     def load():
-
         if not Notes.FILE.exists():
             return []
-
         try:
-
-            with Notes.FILE.open(
-                "r",
-                encoding="utf-8"
-            ) as file:
-
-                return json.load(file)
-
-        except Exception:
-
+            with Notes.FILE.open("r", encoding="utf-8-sig") as file:
+                data = json.load(file)
+            if not isinstance(data, list):
+                raise ValueError("Notes data must be a list.")
+            return data
+        except (OSError, json.JSONDecodeError, ValueError) as error:
+            print_warning(f"Notes file could not be loaded: {error}")
             return []
 
     @staticmethod
     def save(notes):
-
-        with Notes.FILE.open(
-            "w",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                notes,
-                file,
-                indent=4,
-                ensure_ascii=False
-            )
+        atomic_json_save(Notes.FILE, notes)
 
     @staticmethod
     def add():
-
-        content = safe_input(
-            "Enter note: "
-        )
-
+        content = safe_input("Enter note: ")
         if not content:
             print_warning("Empty note.")
             return
-
         notes = Notes.load()
-
-        notes.append({
-            "content": content,
-            "created_at": datetime.now().isoformat()
-        })
-
-        Notes.save(notes)
-
-        print_success("Note saved.")
+        notes.append({"content": content, "created_at": datetime.now().isoformat()})
+        try:
+            Notes.save(notes)
+            print_success("Note saved.")
+        except OSError as error:
+            print_error(f"Could not save note: {error}")
 
     @staticmethod
     def display():
-
         notes = Notes.load()
-
         print_header("NOTES")
-
         if not notes:
-
             print_warning("No notes.")
             return
-
         for index, note in enumerate(notes, 1):
-
-            print(
-                f"{index}. {note['content']}"
-            )
-
-            print(
-                color(
-                    f"   {note['created_at']}",
-                    Colors.GRAY
-                )
-            )
+            if isinstance(note, dict):
+                print(f"{index}. {note.get('content', '[Invalid note]')}")
+                print(color(f"   {note.get('created_at', 'Unknown date')}", Colors.GRAY))
+            else:
+                print(f"{index}. [Invalid note entry]")
 
     @staticmethod
     def clear():
-
-        Notes.save([])
-
-        print_success("Notes cleared.")
+        try:
+            Notes.save([])
+            print_success("Notes cleared.")
+        except OSError as error:
+            print_error(f"Could not clear notes: {error}")
 
 
 # ============================================================
@@ -1245,120 +782,73 @@ class Notes:
 # ============================================================
 
 class TaskManager:
-
     FILE = DATA_DIR / "tasks.json"
 
     @staticmethod
     def load():
-
         if not TaskManager.FILE.exists():
             return []
-
         try:
-
-            with TaskManager.FILE.open(
-                "r",
-                encoding="utf-8"
-            ) as file:
-
-                return json.load(file)
-
-        except Exception:
-
+            with TaskManager.FILE.open("r", encoding="utf-8-sig") as file:
+                data = json.load(file)
+            if not isinstance(data, list):
+                raise ValueError("Task data must be a list.")
+            return data
+        except (OSError, json.JSONDecodeError, ValueError) as error:
+            print_warning(f"Tasks file could not be loaded: {error}")
             return []
 
     @staticmethod
     def save(tasks):
-
-        with TaskManager.FILE.open(
-            "w",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                tasks,
-                file,
-                indent=4,
-                ensure_ascii=False
-            )
+        atomic_json_save(TaskManager.FILE, tasks)
 
     @staticmethod
     def add():
-
-        description = safe_input(
-            "Task description: "
-        )
-
+        description = safe_input("Task description: ")
         if not description:
+            print_warning("Empty task.")
             return
-
         tasks = TaskManager.load()
-
-        tasks.append({
-            "id": len(tasks) + 1,
-            "description": description,
-            "completed": False,
-            "created_at": datetime.now().isoformat()
-        })
-
-        TaskManager.save(tasks)
-
-        print_success("Task added.")
+        numeric_ids = [task.get("id", 0) for task in tasks if isinstance(task, dict) and isinstance(task.get("id"), int)]
+        next_id = max(numeric_ids, default=0) + 1
+        tasks.append({"id": next_id, "description": description, "completed": False, "created_at": datetime.now().isoformat()})
+        try:
+            TaskManager.save(tasks)
+            print_success("Task added.")
+        except OSError as error:
+            print_error(f"Could not save task: {error}")
 
     @staticmethod
     def list_tasks():
-
         tasks = TaskManager.load()
-
         print_header("TASKS")
-
         if not tasks:
-
             print_warning("No tasks.")
             return
-
         for task in tasks:
-
-            status = (
-                "DONE"
-                if task["completed"]
-                else "PENDING"
-            )
-
-            print(
-                f"{task['id']:4} | "
-                f"{status:10} | "
-                f"{task['description']}"
-            )
+            if not isinstance(task, dict):
+                print("[Invalid task entry]")
+                continue
+            status = "DONE" if task.get("completed") else "PENDING"
+            print(f"{task.get('id', '?'):>4} | {status:10} | {task.get('description', '[Missing description]')}")
 
     @staticmethod
     def complete():
-
         tasks = TaskManager.load()
-
         if not tasks:
             print_warning("No tasks.")
             return
-
         TaskManager.list_tasks()
-
-        task_id = get_integer(
-            "\nTask ID: ",
-            1
-        )
-
+        task_id = get_integer("\nTask ID: ", 1)
         for task in tasks:
-
-            if task["id"] == task_id:
-
+            if isinstance(task, dict) and task.get("id") == task_id:
                 task["completed"] = True
-
-                TaskManager.save(tasks)
-
-                print_success("Task completed.")
-
+                try:
+                    TaskManager.save(tasks)
+                    print_success("Task completed.")
+                except OSError as error:
+                    print_error(f"Could not save task: {error}")
                 return
-
         print_error("Task not found.")
 
 
@@ -1367,28 +857,18 @@ class TaskManager:
 # ============================================================
 
 class StatisticsTools:
-
     @staticmethod
     def calculate():
-
         print_header("STATISTICS")
-
-        values = safe_input(
-            "Numbers separated by spaces: "
-        )
-
+        raw = safe_input("Numbers separated by spaces: ")
+        if not raw:
+            print_warning("No numbers entered.")
+            return
         try:
-
-            numbers = [
-                float(value)
-                for value in values.split()
-            ]
-
-            if not numbers:
-
-                print_warning("No numbers.")
+            numbers = [float(value) for value in raw.split()]
+            if not numbers or not all(math.isfinite(value) for value in numbers):
+                print_error("Enter one or more finite numbers.")
                 return
-
             print(f"Count      : {len(numbers)}")
             print(f"Sum        : {sum(numbers)}")
             print(f"Mean       : {statistics.mean(numbers)}")
@@ -1396,22 +876,13 @@ class StatisticsTools:
             print(f"Min        : {min(numbers)}")
             print(f"Max        : {max(numbers)}")
             print(f"Range      : {max(numbers) - min(numbers)}")
-
             if len(numbers) > 1:
-
-                print(
-                    f"Variance   : "
-                    f"{statistics.variance(numbers)}"
-                )
-
-                print(
-                    f"Std dev    : "
-                    f"{statistics.stdev(numbers)}"
-                )
-
-        except Exception as error:
-
-            print_error(str(error))
+                print(f"Variance   : {statistics.variance(numbers)}")
+                print(f"Std dev    : {statistics.stdev(numbers)}")
+        except ValueError:
+            print_error("Invalid input. Enter numbers separated by spaces.")
+        except (OverflowError, ArithmeticError) as error:
+            print_error(f"Could not calculate statistics: {error}")
 
 
 # ============================================================
@@ -1419,55 +890,24 @@ class StatisticsTools:
 # ============================================================
 
 class RandomTools:
-
     @staticmethod
     def random_number():
-
-        import random
-
         print_header("RANDOM NUMBER")
-
-        minimum = get_integer(
-            "Minimum: "
-        )
-
-        maximum = get_integer(
-            "Maximum: "
-        )
-
+        minimum, maximum = get_integer("Minimum: "), get_integer("Maximum: ")
         if minimum > maximum:
-
-            print_error(
-                "Minimum cannot exceed maximum."
-            )
-
+            print_error("Minimum cannot exceed maximum.")
             return
-
-        result = random.randint(
-            minimum,
-            maximum
-        )
-
-        print_success(
-            f"Result: {result}"
-        )
+        print_success(f"Result: {random.randint(minimum, maximum)}")
 
     @staticmethod
     def shuffle_text():
-
-        import random
-
-        text = safe_input(
-            "Text: "
-        )
-
+        text = safe_input("Text: ")
+        if not text:
+            print_warning("No text entered.")
+            return
         characters = list(text)
-
         random.shuffle(characters)
-
-        print_success(
-            "".join(characters)
-        )
+        print_success("".join(characters))
 
 
 # ============================================================
@@ -1475,362 +915,121 @@ class RandomTools:
 # ============================================================
 
 class Application:
-
     def __init__(self):
-
-        Logger.info(
-            f"{APP_NAME} started."
-        )
+        Logger.info(f"{APP_NAME} v{APP_VERSION} started.")
 
     @staticmethod
     def show_menu():
-
-        print_header(
-            f"{APP_NAME} v{APP_VERSION}"
-        )
-
-        print(" 1. System information")
-        print(" 2. File analysis")
-        print(" 3. Directory analysis")
-        print(" 4. File listing")
-        print(" 5. File search")
-        print(" 6. File hash")
-        print(" 7. Duplicate detection")
-        print(" 8. Text analysis")
-        print(" 9. Word frequency")
-        print("10. JSON validation")
-        print("11. JSON pretty print")
-        print("12. CSV analysis")
-        print("13. Calculator")
-        print("14. Unit converter")
-        print("15. Date and time")
-        print("16. Date difference")
-        print("17. Directory report")
-        print("18. Notes")
-        print("19. Tasks")
-        print("20. Statistics")
-        print("21. Random number")
-        print("22. Shuffle text")
-        print("23. Export system info")
-        print("24. Exit")
-
+        print_header(f"{APP_NAME} v{APP_VERSION}")
+        options = [
+            "System information", "File analysis", "Directory analysis", "File listing",
+            "File search", "File hash", "Duplicate detection", "Text analysis",
+            "Word frequency", "JSON validation", "JSON pretty print", "CSV analysis",
+            "Calculator", "Unit converter", "Date and time", "Date difference",
+            "Directory report", "Notes", "Tasks", "Statistics", "Random number",
+            "Shuffle text", "Export system info", "Exit"
+        ]
+        for index, item in enumerate(options, 1):
+            print(f"{index:2}. {item}")
         print_line()
 
     def run(self):
-
+        actions = {
+            "1": lambda: SystemInfo.display(),
+            "2": lambda: FileAnalyzer.analyze_file(safe_path("File path: ")),
+            "3": lambda: FileAnalyzer.analyze_directory(safe_path("Directory: ")),
+            "4": lambda: FileAnalyzer.list_files(safe_path("Directory: ")),
+            "5": lambda: FileSearch.search(safe_path("Directory: "), safe_input("Search name: ")),
+            "6": lambda: HashTools.display_hash(safe_path("File path: ")),
+            "7": lambda: DuplicateDetector.scan(safe_path("Directory: ")),
+            "8": lambda: TextTools.analyze_text(),
+            "9": lambda: TextTools.display_frequency(),
+            "10": lambda: JSONTools.validate_file(safe_path("JSON file: ")),
+            "11": lambda: JSONTools.pretty_print(safe_path("JSON file: ")),
+            "12": lambda: CSVTools.inspect(safe_path("CSV file: ")),
+            "13": lambda: Calculator.calculate(),
+            "14": lambda: UnitConverter.menu(),
+            "15": lambda: DateTools.display(),
+            "16": lambda: DateTools.difference(),
+            "17": lambda: DirectoryReport.generate(safe_path("Directory: ")),
+            "18": lambda: self.notes_menu(),
+            "19": lambda: self.tasks_menu(),
+            "20": lambda: StatisticsTools.calculate(),
+            "21": lambda: RandomTools.random_number(),
+            "22": lambda: RandomTools.shuffle_text(),
+            "23": lambda: SystemInfo.export(),
+        }
         while True:
-
             clear_screen()
-
             self.show_menu()
-
-            choice = safe_input(
-                "Select an option: "
-            )
-
-            if choice == "1":
-
-                SystemInfo.display()
-
-            elif choice == "2":
-
-                path = safe_input(
-                    "File path: "
-                )
-
-                FileAnalyzer.analyze_file(
-                    path
-                )
-
-            elif choice == "3":
-
-                path = safe_input(
-                    "Directory: "
-                )
-
-                FileAnalyzer.analyze_directory(
-                    path
-                )
-
-            elif choice == "4":
-
-                path = safe_input(
-                    "Directory: "
-                )
-
-                FileAnalyzer.list_files(
-                    path
-                )
-
-            elif choice == "5":
-
-                directory = safe_input(
-                    "Directory: "
-                )
-
-                query = safe_input(
-                    "Search name: "
-                )
-
-                FileSearch.search(
-                    directory,
-                    query
-                )
-
-            elif choice == "6":
-
-                path = safe_input(
-                    "File path: "
-                )
-
-                HashTools.display_hash(
-                    path
-                )
-
-            elif choice == "7":
-
-                path = safe_input(
-                    "Directory: "
-                )
-
-                DuplicateDetector.scan(
-                    path
-                )
-
-            elif choice == "8":
-
-                TextTools.analyze_text()
-
-            elif choice == "9":
-
-                TextTools.display_frequency()
-
-            elif choice == "10":
-
-                path = safe_input(
-                    "JSON file: "
-                )
-
-                JSONTools.validate_file(
-                    path
-                )
-
-            elif choice == "11":
-
-                path = safe_input(
-                    "JSON file: "
-                )
-
-                JSONTools.pretty_print(
-                    path
-                )
-
-            elif choice == "12":
-
-                path = safe_input(
-                    "CSV file: "
-                )
-
-                CSVTools.inspect(
-                    path
-                )
-
-            elif choice == "13":
-
-                Calculator.calculate()
-
-            elif choice == "14":
-
-                UnitConverter.menu()
-
-            elif choice == "15":
-
-                DateTools.display()
-
-            elif choice == "16":
-
-                DateTools.difference()
-
-            elif choice == "17":
-
-                path = safe_input(
-                    "Directory: "
-                )
-
-                DirectoryReport.generate(
-                    path
-                )
-
-            elif choice == "18":
-
-                self.notes_menu()
-
-            elif choice == "19":
-
-                self.tasks_menu()
-
-            elif choice == "20":
-
-                StatisticsTools.calculate()
-
-            elif choice == "21":
-
-                RandomTools.random_number()
-
-            elif choice == "22":
-
-                RandomTools.shuffle_text()
-
-            elif choice == "23":
-
-                SystemInfo.export()
-
-            elif choice == "24":
-
-                Logger.info(
-                    "Application terminated."
-                )
-
-                print_success(
-                    "Goodbye."
-                )
-
-                break
-
+            choice = safe_input("Select an option: ")
+            if choice == "24":
+                Logger.info("Application terminated.")
+                print_success("Goodbye.")
+                return
+            action = actions.get(choice)
+            if action is None:
+                print_error("Invalid option.")
             else:
-
-                print_error(
-                    "Invalid option."
-                )
-
-            if choice != "24":
-
-                pause()
+                try:
+                    action()
+                except Exception as error:
+                    Logger.error(f"Option {choice} failed: {error}")
+                    print_error(f"Operation failed: {error}")
+            pause()
 
     @staticmethod
     def notes_menu():
-
         while True:
-
             clear_screen()
-
             print_header("NOTES MANAGER")
-
-            print("1. Add note")
-            print("2. Show notes")
-            print("3. Clear notes")
-            print("4. Back")
-
-            choice = safe_input(
-                "\nSelect: "
-            )
-
+            print("1. Add note\n2. Show notes\n3. Clear notes\n4. Back")
+            choice = safe_input("\nSelect: ")
             if choice == "1":
-
                 Notes.add()
-
             elif choice == "2":
-
                 Notes.display()
-
             elif choice == "3":
-
-                confirm = safe_input(
-                    "Clear all notes? (yes/no): "
-                )
-
-                if confirm.lower() == "yes":
-
+                if safe_input("Clear all notes? (yes/no): ").casefold() == "yes":
                     Notes.clear()
-
+                else:
+                    print_info("Cancelled.")
             elif choice == "4":
-
                 return
-
             else:
-
-                print_error(
-                    "Invalid option."
-                )
-
+                print_error("Invalid option.")
             pause()
 
     @staticmethod
     def tasks_menu():
-
         while True:
-
             clear_screen()
-
             print_header("TASK MANAGER")
-
-            print("1. Add task")
-            print("2. List tasks")
-            print("3. Complete task")
-            print("4. Back")
-
-            choice = safe_input(
-                "\nSelect: "
-            )
-
+            print("1. Add task\n2. List tasks\n3. Complete task\n4. Back")
+            choice = safe_input("\nSelect: ")
             if choice == "1":
-
                 TaskManager.add()
-
             elif choice == "2":
-
                 TaskManager.list_tasks()
-
             elif choice == "3":
-
                 TaskManager.complete()
-
             elif choice == "4":
-
                 return
-
             else:
-
-                print_error(
-                    "Invalid option."
-                )
-
+                print_error("Invalid option.")
             pause()
 
 
-# ============================================================
-# ENTRY POINT
-# ============================================================
-
 def main():
-
     try:
-
-        application = Application()
-
-        application.run()
-
+        Application().run()
     except KeyboardInterrupt:
-
         print()
-
-        print_warning(
-            "Interrupted by user."
-        )
-
-        Logger.warning(
-            "Application interrupted."
-        )
-
+        print_warning("Interrupted by user.")
+        Logger.warning("Application interrupted.")
     except Exception as error:
-
-        print_error(
-            f"Unexpected error: {error}"
-        )
-
-        Logger.error(
-            f"Unhandled exception: {error}"
-        )
+        print_error(f"Unexpected error: {error}")
+        Logger.error(f"Unhandled exception: {error}")
 
 
 if __name__ == "__main__":
